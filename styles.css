@@ -98,7 +98,14 @@ input[type=search], input[type=password], input[type=text] {
   flex: 1; width: 100%; background: #0d0d0d; border: 1px solid #3a3a3a; border-radius: 10px;
   padding: 12px 14px; font-size: 16px; min-height: 46px; outline: none;
 }
-input:focus { border-color: var(--accent); }
+textarea {
+  width: 100%; background: #0d0d0d; border: 1px solid #3a3a3a; border-radius: 10px;
+  padding: 12px 14px; font: 15px/1.5 inherit; font-family: inherit; color: inherit; outline: none; resize: vertical;
+}
+textarea:focus, input:focus { border-color: var(--accent); }
+.report { font-size: 14px; color: var(--soft); display: grid; gap: 4px; }
+.report h4 { margin: 10px 0 2px; font-size: 14px; color: var(--ink); }
+.report .bad { color: #ffb4b4; }
 .btn {
   background: var(--accent); color: #111; border: 0; border-radius: 10px; padding: 0 18px;
   min-height: 46px; font-weight: 600; white-space: nowrap; display: inline-grid; place-items: center;

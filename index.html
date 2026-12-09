@@ -78,6 +78,18 @@
     </div>
 
     <div class="panel">
+      <h2>Add many at once</h2>
+      <p class="hint">One movie per line. Add the year in brackets for an exact match, e.g. <i>Drive (2011)</i>. Start a line with <i>[x]</i> to mark it as watched.</p>
+      <textarea id="bulk-input" rows="6" placeholder="The Departed (2006)&#10;[x] Drive (2011)" spellcheck="false" dir="auto"></textarea>
+      <div class="row">
+        <button id="bulk-add" class="btn">Add all</button>
+        <button id="bulk-starter" class="btn ghost" type="button">Load my starter list</button>
+      </div>
+      <p id="bulk-msg" class="msg"></p>
+      <div id="bulk-report" class="report"></div>
+    </div>
+
+    <div class="panel">
       <h2>Backup</h2>
       <p class="hint">Your list lives in this browser. Export a backup file now and then, or to move the list to another phone.</p>
       <div class="row">

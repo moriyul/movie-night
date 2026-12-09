@@ -313,6 +313,67 @@
       $('#key-msg').textContent = errText(e);
     }
   }
+  /* ---------- bulk add ---------- */
+  function parseBulk(text) {
+    return text.split(/\r?\n/).map((raw) => {
+      let line = raw.trim();
+      if (!line) return null;
+      let watched = false;
+      const box = line.match(/^\[( |x|X|✓)?\]\s*/);
+      if (box) { watched = !!box[1] && box[1] !== ' '; line = line.slice(box[0].length); }
+      else if (/^✓\s*/.test(line)) { watched = true; line = line.replace(/^✓\s*/, ''); }
+      let year = '';
+      const y = line.match(/\s*\((\d{4})\)\s*$/);
+      if (y) { year = y[1]; line = line.slice(0, y.index); }
+      line = line.trim();
+      return line ? { q: line, year, watched, raw: raw.trim() } : null;
+    }).filter(Boolean);
+  }
+  let bulkRunning = false;
+  async function runBulk() {
+    if (bulkRunning) return;
+    const items = parseBulk($('#bulk-input').value);
+    const msg = $('#bulk-msg');
+    const report = $('#bulk-report');
+    if (!items.length) { msg.textContent = 'Paste at least one movie name.'; return; }
+    if (!getKey()) { msg.textContent = errText({ code: 'nokey' }); return; }
+    bulkRunning = true;
+    $('#bulk-add').disabled = true;
+    report.innerHTML = '';
+    const added = [], missing = [], skipped = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      msg.textContent = `Adding ${i + 1} of ${items.length}…`;
+      try {
+        const params = { query: it.q, language: lang, include_adult: 'false' };
+        if (it.year) params.primary_release_year = it.year;
+        let res = await tmdb('/search/movie', params);
+        let r = (res.results || [])[0];
+        if (!r && it.year) { delete params.primary_release_year; res = await tmdb('/search/movie', params); r = (res.results || [])[0]; }
+        if (!r) { missing.push(it.raw); continue; }
+        if (movies.some((m) => m.id === r.id)) { skipped.push(r.title); continue; }
+        let genres = [], overview = r.overview || '';
+        try { const d = await details(r.id); genres = (d.genres || []).map((g) => g.name); overview = d.overview || overview; } catch {}
+        movies.push({
+          id: r.id, title: r.title, year: yearOf(r.release_date), overview,
+          poster: r.poster_path || '', genres, who: '', watched: it.watched, added: Date.now() - i,
+        });
+        save();
+        added.push([it.raw, r.title + (r.release_date ? ' (' + yearOf(r.release_date) + ')' : '')]);
+      } catch (e) {
+        if (e.code) { msg.textContent = errText(e); break; }
+        missing.push(it.raw);
+      }
+    }
+    bulkRunning = false;
+    $('#bulk-add').disabled = false;
+    msg.textContent = `Done: ${added.length} added, ${skipped.length} already in the list, ${missing.length} not found.`;
+    report.innerHTML =
+      (missing.length ? `<h4>Not found. Try another spelling in Add</h4>${missing.map((m) => `<div class="bad" dir="auto">${esc(m)}</div>`).join('')}` : '') +
+      (added.length ? `<h4>Added. Check the matches</h4>${added.map(([q, t]) => `<div dir="auto">${esc(q)} → <b>${esc(t)}</b></div>`).join('')}` : '');
+    if (added.length) { $('#bulk-input').value = missing.join('\n'); toast(`${added.length} movies added`); }
+  }
+
   async function exportList() {
     const data = JSON.stringify({ app: 'movie-night', version: 1, exported: new Date().toISOString(), movies }, null, 2);
     const d = new Date();
@@ -389,6 +450,15 @@
     renderSet();
     toast(lang === 'he-IL' ? 'מידע על סרטים בעברית' : 'Movie info in English');
   }));
+  $('#bulk-add').addEventListener('click', runBulk);
+  $('#bulk-starter').addEventListener('click', async () => {
+    try {
+      const res = await fetch('starter-list.txt', { cache: 'no-store' });
+      if (!res.ok) throw new Error();
+      $('#bulk-input').value = (await res.text()).trim();
+      $('#bulk-msg').textContent = `${parseBulk($('#bulk-input').value).length} movies ready. Tap Add all.`;
+    } catch { $('#bulk-msg').textContent = 'Could not load the starter list.'; }
+  });
   $('#export').addEventListener('click', exportList);
   $('#import').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) importList(f); e.target.value = ''; });
 

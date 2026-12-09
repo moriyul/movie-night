@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#1c1c1c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Movie Night">
+<title>Movie Night</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="top">
+  <h1 class="logo" aria-label="Movie Night">
+    <span>Movie</span>
+    <svg class="logo-n" viewBox="0 0 40 46" aria-hidden="true">
+      <path d="M6 40 C9 28 12 16 16 5 M16 5 C16 16 22 28 25 40 M25 40 C27 28 30 16 34 5 M3 34 C12 24 22 14 32 4 M9 42 C18 31 28 20 37 9"
+        fill="none" stroke="var(--accent)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <span>ight</span>
+  </h1>
+</header>
+
+<main>
+  <!-- LIST -->
+  <section id="view-list" class="view" aria-label="List">
+    <div class="filters" role="tablist">
+      <button class="chip on" data-filter="all" role="tab">All</button>
+      <button class="chip" data-filter="unwatched" role="tab">To watch</button>
+      <button class="chip" data-filter="watched" role="tab">Watched</button>
+    </div>
+    <div id="cards" class="cards"></div>
+    <div id="empty" class="empty" hidden>
+      <p class="empty-title">No movies yet</p>
+      <p>Tap <b>Add</b> to search for a movie and save who recommended it.</p>
+    </div>
+  </section>
+
+  <!-- ADD -->
+  <section id="view-add" class="view" aria-label="Add" hidden>
+    <form id="search-form" class="search" autocomplete="off">
+      <input id="search-input" type="search" placeholder="Movie name…" enterkeyhint="search" aria-label="Movie name">
+      <button type="submit" class="btn">Search</button>
+    </form>
+    <p id="search-msg" class="msg"></p>
+    <div id="results" class="results"></div>
+  </section>
+
+  <!-- SET -->
+  <section id="view-set" class="view" aria-label="Settings" hidden>
+    <div class="panel">
+      <h2>TMDB key</h2>
+      <p class="hint">Paste your TMDB API Read Access Token (or API Key). It is saved only on this device.</p>
+      <input id="key-input" type="password" placeholder="Paste key here" autocomplete="off" spellcheck="false">
+      <div class="row">
+        <button id="key-save" class="btn">Save key</button>
+        <button id="key-show" class="btn ghost" type="button">Show</button>
+      </div>
+      <p id="key-msg" class="msg"></p>
+    </div>
+
+    <div class="panel">
+      <h2>Movie info language</h2>
+      <div class="row">
+        <button class="chip lang" data-lang="en-US">English</button>
+        <button class="chip lang" data-lang="he-IL">עברית</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Backup</h2>
+      <p class="hint">Your list lives in this browser. Export a backup file now and then, or to move the list to another phone.</p>
+      <div class="row">
+        <button id="export" class="btn ghost">Export list</button>
+        <label class="btn ghost file">Import list<input id="import" type="file" accept="application/json,.json" hidden></label>
+      </div>
+      <p id="backup-msg" class="msg"></p>
+    </div>
+
+    <p class="fine">Private personal app. Movie data and images from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+  </section>
+</main>
+
+<nav class="nav" aria-label="Main">
+  <button class="nav-btn on" data-view="list">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r=".6"/><circle cx="4" cy="12" r=".6"/><circle cx="4" cy="18" r=".6"/></svg>
+    <span>List</span>
+  </button>
+  <button class="nav-btn" data-view="add">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
+    <span>Add</span>
+  </button>
+  <button class="nav-btn" data-view="set">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="7" width="19" height="10" rx="5"/><circle cx="16.5" cy="12" r="2.6"/></svg>
+    <span>Set</span>
+  </button>
+</nav>
+
+<!-- Bottom sheet -->
+<div id="sheet-wrap" class="sheet-wrap" hidden>
+  <div class="sheet-backdrop" data-close></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <button class="sheet-x" data-close aria-label="Close">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <div id="sheet-body"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

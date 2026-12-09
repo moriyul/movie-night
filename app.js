@@ -1,0 +1,400 @@
+{
+  'use strict';
+
+  /* ---------- storage ---------- */
+  const K = { list: 'mn.movies', key: 'mn.tmdbKey', lang: 'mn.lang' };
+  const store = {
+    get(k, fallback) { try { const v = localStorage.getItem(k); return v == null ? fallback : JSON.parse(v); } catch { return fallback; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
+  };
+  let movies = store.get(K.list, []);
+  let lang = store.get(K.lang, 'en-US');
+  let filter = 'all';
+  const save = () => store.set(K.list, movies);
+  const getKey = () => store.get(K.key, '');
+
+  /* ---------- helpers ---------- */
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const IMG = 'https://image.tmdb.org/t/p/';
+  const img = (path, size) => (path ? IMG + size + path : '');
+  const yearOf = (d) => (d ? String(d).slice(0, 4) : '');
+  const safeUrl = (u) => (typeof u === 'string' && u.startsWith('https://') ? u : '');
+  const EYE = '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/></svg>';
+  const EYE_CHECK = '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><path d="M8.8 12.2l2.2 2.2 4.4-4.6"/></svg>';
+  const PLUS = '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>';
+  const CHECK = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+
+  let toastTimer;
+  function toast(msg) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
+  }
+
+  /* ---------- TMDB ---------- */
+  async function tmdb(path, params = {}) {
+    const key = getKey().trim();
+    if (!key) throw Object.assign(new Error('nokey'), { code: 'nokey' });
+    const url = new URL('https://api.themoviedb.org/3' + path);
+    Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+    const headers = { accept: 'application/json' };
+    if (key.includes('.')) headers.Authorization = 'Bearer ' + key; // v4 read access token
+    else url.searchParams.set('api_key', key);                       // v3 api key
+    const res = await fetch(url, { headers });
+    if (res.status === 401) throw Object.assign(new Error('badkey'), { code: 'badkey' });
+    if (!res.ok) throw new Error('TMDB error ' + res.status);
+    return res.json();
+  }
+  const detailCache = new Map();
+  async function details(id) {
+    const ck = id + '|' + lang;
+    if (detailCache.has(ck)) return detailCache.get(ck);
+    const d = await tmdb('/movie/' + id, {
+      language: lang,
+      append_to_response: 'credits,videos,watch/providers',
+      include_video_language: lang.slice(0, 2) + ',en,null',
+    });
+    if (!d.overview && lang !== 'en-US') {
+      try { const en = await tmdb('/movie/' + id, { language: 'en-US' }); d.overview = en.overview; } catch {}
+    }
+    detailCache.set(ck, d);
+    return d;
+  }
+  function errText(e) {
+    if (e.code === 'nokey') return 'Add your TMDB key in Set first.';
+    if (e.code === 'badkey') return 'TMDB rejected the key. Check it in Set.';
+    return 'Could not reach TMDB. Check your connection and try again.';
+  }
+
+  /* ---------- views ---------- */
+  function show(view) {
+    $$('.view').forEach((v) => (v.hidden = v.id !== 'view-' + view));
+    $$('.nav-btn').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
+    if (view === 'list') renderList();
+    if (view === 'add') setTimeout(() => $('#search-input').focus(), 50);
+    if (view === 'set') renderSet();
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------- list ---------- */
+  function renderList() {
+    const rows = movies
+      .filter((m) => (filter === 'all' ? true : filter === 'watched' ? m.watched : !m.watched))
+      .sort((a, b) => (a.watched - b.watched) || (b.added - a.added));
+    $('#cards').innerHTML = rows.map(cardHTML).join('');
+    const none = rows.length === 0;
+    $('#empty').hidden = !none;
+    if (none) {
+      $('#empty').innerHTML = movies.length
+        ? '<p class="empty-title">Nothing here</p><p>No movies match this filter.</p>'
+        : '<p class="empty-title">No movies yet</p><p>Tap <b>Add</b> to search for a movie and save who recommended it.</p>';
+    }
+  }
+  function cardHTML(m) {
+    const poster = m.poster
+      ? `<img class="poster" src="${esc(img(m.poster, 'w342'))}" alt="" loading="lazy">`
+      : '<div class="poster"></div>';
+    const genre = m.genres && m.genres[0] ? `<span class="tag genre" dir="auto">${esc(m.genres[0])}</span>` : '';
+    const who = m.who ? `<span class="tag who" dir="auto">${esc(m.who)}</span>` : '';
+    return `<article class="card" data-id="${esc(m.id)}">
+      ${poster}
+      <div class="card-info">
+        <p class="year">${esc(m.year)}</p>
+        <p class="title" dir="auto">${esc(m.title)}</p>
+        <p class="desc" dir="auto">${esc(m.overview)}</p>
+        <div class="tags">${genre}${who}</div>
+      </div>
+      <button class="card-open" data-open="${esc(m.id)}" aria-label="Details: ${esc(m.title)}"></button>
+      <button class="eye ${m.watched ? 'on' : ''}" data-watch="${esc(m.id)}" aria-pressed="${m.watched}" aria-label="${m.watched ? 'Watched' : 'Not watched yet'}">${m.watched ? EYE_CHECK : EYE}</button>
+    </article>`;
+  }
+  function toggleWatched(id) {
+    const m = movies.find((x) => x.id === id);
+    if (!m) return;
+    m.watched = !m.watched;
+    save();
+    renderList();
+    toast(m.watched ? 'Marked as watched' : 'Back on the to-watch list');
+  }
+
+  /* ---------- search / add ---------- */
+  let searchSeq = 0;
+  async function doSearch(q) {
+    q = q.trim();
+    const msg = $('#search-msg');
+    if (!q) { $('#results').innerHTML = ''; msg.textContent = ''; return; }
+    const seq = ++searchSeq;
+    msg.textContent = 'Searching…';
+    try {
+      const data = await tmdb('/search/movie', { query: q, language: lang, include_adult: 'false' });
+      if (seq !== searchSeq) return;
+      const list = (data.results || []).slice(0, 20);
+      msg.textContent = list.length ? '' : 'No movies found. Try another spelling or the English title.';
+      $('#results').innerHTML = list.map(resultHTML).join('');
+    } catch (e) {
+      if (seq !== searchSeq) return;
+      msg.textContent = errText(e);
+      $('#results').innerHTML = '';
+    }
+  }
+  const lastResults = new Map();
+  function resultHTML(r) {
+    lastResults.set(r.id, r);
+    const has = movies.some((m) => m.id === r.id);
+    const pic = r.poster_path ? `<img src="${esc(img(r.poster_path, 'w154'))}" alt="" loading="lazy">` : '<div class="ph"></div>';
+    return `<button class="result ${has ? 'in' : ''}" data-pick="${esc(r.id)}">
+      ${pic}
+      <span><b dir="auto">${esc(r.title)}</b><small dir="auto">${esc(yearOf(r.release_date))}${r.original_title && r.original_title !== r.title ? ' · ' + esc(r.original_title) : ''}</small></span>
+      <span class="plus" aria-hidden="true">${has ? CHECK : PLUS}</span>
+    </button>`;
+  }
+  function recommenders() {
+    return [...new Set(movies.map((m) => m.who).filter(Boolean))];
+  }
+  function openAdd(id) {
+    const r = lastResults.get(id);
+    if (!r) return;
+    if (movies.some((m) => m.id === id)) { openDetails(id); return; }
+    const pic = r.poster_path ? `<img src="${esc(img(r.poster_path, 'w185'))}" alt="">` : '<div class="ph"></div>';
+    openSheet(`
+      <div class="backdrop none"></div>
+      <div class="sheet-in">
+        <div class="sheet-head">${pic}<div class="t"><h3 id="sheet-title" dir="auto">${esc(r.title)}</h3><div class="meta">${esc(yearOf(r.release_date))}</div></div></div>
+        <p class="overview" dir="auto">${esc(r.overview)}</p>
+        <label class="field"><span>Who told us to watch it?</span>
+          <input id="who-input" type="text" list="who-list" placeholder="e.g. Noa" dir="auto" enterkeyhint="done">
+          <datalist id="who-list">${recommenders().map((w) => `<option value="${esc(w)}">`).join('')}</datalist>
+        </label>
+        <div class="row"><button class="btn" id="confirm-add">Add to list</button></div>
+      </div>`);
+    $('#confirm-add').addEventListener('click', () => addMovie(r, $('#who-input').value.trim()));
+    $('#who-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#confirm-add').click(); } });
+  }
+  async function addMovie(r, who) {
+    const btn = $('#confirm-add');
+    btn.disabled = true;
+    btn.textContent = 'Adding…';
+    let genres = [];
+    let overview = r.overview || '';
+    try {
+      const d = await details(r.id);
+      genres = (d.genres || []).map((g) => g.name);
+      overview = d.overview || overview;
+    } catch { /* keep search data */ }
+    movies.push({
+      id: r.id, title: r.title, year: yearOf(r.release_date), overview,
+      poster: r.poster_path || '', genres, who, watched: false, added: Date.now(),
+    });
+    save();
+    closeSheet();
+    $$(`[data-pick="${r.id}"]`).forEach((b) => { b.classList.add('in'); $('.plus', b).innerHTML = CHECK; });
+    toast('Added to your list');
+  }
+
+  /* ---------- details sheet ---------- */
+  async function openDetails(id) {
+    const m = movies.find((x) => x.id === id);
+    if (!m) return;
+    openSheet('<div class="loading">Loading…</div>');
+    let d = null, err = null;
+    try { d = await details(id); } catch (e) { err = e; }
+    if ($('#sheet-wrap').hidden) return;
+    const title = (d && d.title) || m.title;
+    const back = d && d.backdrop_path ? `<img class="backdrop" src="${esc(img(d.backdrop_path, 'w780'))}" alt="">` : '<div class="backdrop none"></div>';
+    const posterPath = (d && d.poster_path) || m.poster;
+    const pic = posterPath ? `<img src="${esc(img(posterPath, 'w185'))}" alt="">` : '<div class="ph"></div>';
+    const metaBits = [m.year];
+    if (d && d.runtime) metaBits.push(Math.floor(d.runtime / 60) + 'h ' + (d.runtime % 60) + 'm');
+    const score = d && d.vote_average ? ` · <span class="score">★ ${d.vote_average.toFixed(1)}</span>` : '';
+    let facts = '';
+    let links = '';
+    if (d) {
+      const crew = (d.credits && d.credits.crew) || [];
+      const director = crew.filter((c) => c.job === 'Director').map((c) => c.name).join(', ');
+      const cast = ((d.credits && d.credits.cast) || []).slice(0, 6).map((c) => c.name).join(', ');
+      const genres = (d.genres || []).map((g) => g.name).join(', ');
+      const prov = (d['watch/providers'] && d['watch/providers'].results && d['watch/providers'].results.IL) || null;
+      const stream = prov ? [...(prov.flatrate || []), ...(prov.free || []), ...(prov.ads || [])] : [];
+      const rentbuy = prov ? [...(prov.rent || []), ...(prov.buy || [])] : [];
+      const uniq = (arr) => arr.filter((p, i) => arr.findIndex((q) => q.provider_id === p.provider_id) === i);
+      const provHTML = (arr) => `<div class="providers">${uniq(arr).slice(0, 8).map((p) => `<img src="${esc(img(p.logo_path, 'w92'))}" alt="${esc(p.provider_name)}" title="${esc(p.provider_name)}">`).join('')}</div>`;
+      const row = (k, v) => (v ? `<div><dt>${k}</dt><dd dir="auto">${v}</dd></div>` : '');
+      facts = `<dl class="facts">
+        ${row('Director', esc(director))}
+        ${row('Cast', esc(cast))}
+        ${row('Genre', esc(genres))}
+        ${stream.length ? row('Stream in IL', provHTML(stream)) : ''}
+        ${rentbuy.length ? row('Rent / buy', provHTML(rentbuy)) : ''}
+        ${!stream.length && !rentbuy.length ? row('Where to watch', 'No streaming info for Israel') : ''}
+      </dl>`;
+      const trailer = ((d.videos && d.videos.results) || []).find((v) => v.site === 'YouTube' && v.type === 'Trailer')
+        || ((d.videos && d.videos.results) || []).find((v) => v.site === 'YouTube');
+      const L = [];
+      if (trailer && /^[\w-]+$/.test(trailer.key)) L.push(['▶ Trailer', 'https://www.youtube.com/watch?v=' + trailer.key]);
+      if (d.imdb_id && /^tt\d+$/.test(d.imdb_id)) L.push(['IMDb', 'https://www.imdb.com/title/' + d.imdb_id + '/']);
+      L.push(['TMDB', 'https://www.themoviedb.org/movie/' + id]);
+      if (prov && safeUrl(prov.link)) L.push(['All watch options', prov.link]);
+      links = `<div class="links">${L.map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>`).join('')}</div>`;
+    } else {
+      links = `<p class="msg">${esc(errText(err))}</p><div class="links"><a href="https://www.themoviedb.org/movie/${esc(id)}" target="_blank" rel="noopener">TMDB</a></div>`;
+    }
+    openSheet(`
+      ${back}
+      <div class="sheet-in">
+        <div class="sheet-head">${pic}<div class="t"><h3 id="sheet-title" dir="auto">${esc(title)}</h3><div class="meta">${esc(metaBits.filter(Boolean).join(' · '))}${score}</div></div></div>
+        <p class="overview" dir="auto">${esc((d && d.overview) || m.overview)}</p>
+        ${facts}
+        ${links}
+        <label class="field"><span>Who told us to watch it?</span>
+          <input id="who-edit" type="text" list="who-list" value="${esc(m.who)}" dir="auto" enterkeyhint="done">
+          <datalist id="who-list">${recommenders().map((w) => `<option value="${esc(w)}">`).join('')}</datalist>
+        </label>
+        <div class="row">
+          <button class="btn ${m.watched ? 'ghost' : ''}" id="d-watch">${m.watched ? 'Mark as not watched' : 'Mark as watched'}</button>
+        </div>
+        <div class="row"><button class="btn danger" id="d-remove">Remove from list</button></div>
+      </div>`);
+    const whoEl = $('#who-edit');
+    const commitWho = () => { const v = whoEl.value.trim(); if (v !== m.who) { m.who = v; save(); renderList(); toast('Saved'); } };
+    whoEl.addEventListener('change', commitWho);
+    whoEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); whoEl.blur(); } });
+    $('#d-watch').addEventListener('click', () => { toggleWatched(id); closeSheet(); });
+    const rm = $('#d-remove');
+    rm.addEventListener('click', () => {
+      if (rm.dataset.armed) {
+        movies = movies.filter((x) => x.id !== id);
+        save(); closeSheet(); renderList(); toast('Removed');
+      } else {
+        rm.dataset.armed = '1';
+        rm.textContent = 'Tap again to remove';
+      }
+    });
+  }
+
+  /* ---------- sheet ---------- */
+  let lastFocus = null;
+  function openSheet(html) {
+    const wrap = $('#sheet-wrap');
+    if (wrap.hidden) lastFocus = document.activeElement;
+    $('#sheet-body').innerHTML = html;
+    wrap.hidden = false;
+    document.body.style.overflow = 'hidden';
+    $('.sheet').scrollTop = 0;
+  }
+  function closeSheet() {
+    $('#sheet-wrap').hidden = true;
+    $('#sheet-body').innerHTML = '';
+    document.body.style.overflow = '';
+    if (lastFocus && lastFocus.focus) lastFocus.focus();
+  }
+
+  /* ---------- settings ---------- */
+  function renderSet() {
+    const k = getKey();
+    $('#key-input').value = k;
+    $('#key-msg').textContent = k ? 'A key is saved on this device.' : 'No key yet. Movies can’t be searched until you add one.';
+    $$('.lang').forEach((b) => b.classList.toggle('on', b.dataset.lang === lang));
+  }
+  async function saveKey() {
+    const v = $('#key-input').value.trim();
+    store.set(K.key, v);
+    detailCache.clear();
+    if (!v) { $('#key-msg').textContent = 'Key removed.'; return; }
+    $('#key-msg').textContent = 'Checking key…';
+    try {
+      await tmdb('/configuration');
+      $('#key-msg').textContent = 'Key works. You’re all set.';
+      toast('Key saved');
+    } catch (e) {
+      $('#key-msg').textContent = errText(e);
+    }
+  }
+  async function exportList() {
+    const data = JSON.stringify({ app: 'movie-night', version: 1, exported: new Date().toISOString(), movies }, null, 2);
+    const d = new Date();
+    const name = `movie-night-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
+    const file = new File([data], name, { type: 'application/json' });
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'Movie Night backup' });
+        $('#backup-msg').textContent = `Exported ${movies.length} movies.`;
+        return;
+      }
+    } catch (e) { if (e.name === 'AbortError') return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    $('#backup-msg').textContent = `Exported ${movies.length} movies.`;
+  }
+  async function importList(file) {
+    try {
+      const data = JSON.parse(await file.text());
+      const incoming = Array.isArray(data) ? data : data.movies;
+      if (!Array.isArray(incoming)) throw new Error('bad');
+      let added = 0;
+      incoming.forEach((m) => {
+        if (!m || typeof m.id !== 'number' || !m.title) return;
+        if (movies.some((x) => x.id === m.id)) return;
+        movies.push({
+          id: m.id, title: String(m.title), year: String(m.year || ''), overview: String(m.overview || ''),
+          poster: String(m.poster || ''), genres: Array.isArray(m.genres) ? m.genres.map(String) : [],
+          who: String(m.who || ''), watched: !!m.watched, added: Number(m.added) || Date.now(),
+        });
+        added++;
+      });
+      save();
+      $('#backup-msg').textContent = `Imported ${added} new movies (${incoming.length - added} already in the list).`;
+    } catch {
+      $('#backup-msg').textContent = 'That file isn’t a Movie Night backup.';
+    }
+  }
+
+  /* ---------- events ---------- */
+  $$('.nav-btn').forEach((b) => b.addEventListener('click', () => show(b.dataset.view)));
+  $$('.filters .chip').forEach((b) => b.addEventListener('click', () => {
+    filter = b.dataset.filter;
+    $$('.filters .chip').forEach((x) => x.classList.toggle('on', x === b));
+    renderList();
+  }));
+  $('#cards').addEventListener('click', (e) => {
+    const w = e.target.closest('[data-watch]');
+    if (w) { toggleWatched(Number(w.dataset.watch)); return; }
+    const o = e.target.closest('[data-open]');
+    if (o) openDetails(Number(o.dataset.open));
+  });
+  $('#search-form').addEventListener('submit', (e) => { e.preventDefault(); $('#search-input').blur(); doSearch($('#search-input').value); });
+  let typeTimer;
+  $('#search-input').addEventListener('input', (e) => { clearTimeout(typeTimer); typeTimer = setTimeout(() => doSearch(e.target.value), 450); });
+  $('#results').addEventListener('click', (e) => { const p = e.target.closest('[data-pick]'); if (p) openAdd(Number(p.dataset.pick)); });
+  $('#sheet-wrap').addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeSheet(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#sheet-wrap').hidden) closeSheet(); });
+  $('#key-save').addEventListener('click', saveKey);
+  $('#key-show').addEventListener('click', (e) => {
+    const i = $('#key-input');
+    i.type = i.type === 'password' ? 'text' : 'password';
+    e.currentTarget.textContent = i.type === 'password' ? 'Show' : 'Hide';
+  });
+  $$('.lang').forEach((b) => b.addEventListener('click', () => {
+    lang = b.dataset.lang;
+    store.set(K.lang, lang);
+    detailCache.clear();
+    renderSet();
+    toast(lang === 'he-IL' ? 'מידע על סרטים בעברית' : 'Movie info in English');
+  }));
+  $('#export').addEventListener('click', exportList);
+  $('#import').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) importList(f); e.target.value = ''; });
+
+  /* ---------- start ---------- */
+  show(getKey() ? 'list' : 'set');
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+}

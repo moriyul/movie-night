@@ -24,15 +24,36 @@
   const EYE = '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/></svg>';
   const EYE_CHECK = '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><path d="M8.8 12.2l2.2 2.2 4.4-4.6"/></svg>';
   const PLUS = '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>';
-  const CHECK = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  const DOTS = '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
+  const PEN = '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>';
+  const TRASH = '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 3.5h4M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5"/></svg>';
+  const CHECK ='<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 
   let toastTimer;
-  function toast(msg) {
+  function toast(msg, action) {
     const t = $('#toast');
     t.textContent = msg;
+    if (action) {
+      const b = document.createElement('button');
+      b.className = 'toast-btn';
+      b.textContent = action.label;
+      b.addEventListener('click', () => { t.classList.remove('show'); action.run(); });
+      t.appendChild(b);
+    }
+    t.classList.toggle('has-action', !!action);
     t.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
+    toastTimer = setTimeout(() => t.classList.remove('show'), action ? 5000 : 1800);
+  }
+  function removeMovie(id) {
+    const i = movies.findIndex((x) => x.id === id);
+    if (i < 0) return;
+    const [m] = movies.splice(i, 1);
+    save();
+    renderList();
+    toast('Removed', { label: 'Undo', run: () => {
+      if (!movies.some((x) => x.id === m.id)) { movies.splice(Math.min(i, movies.length), 0, m); save(); renderList(); }
+    } });
   }
 
   /* ---------- TMDB ---------- */
@@ -109,6 +130,7 @@
         <div class="tags">${genre}${who}</div>
       </div>
       <button class="card-open" data-open="${esc(m.id)}" aria-label="Details: ${esc(m.title)}"></button>
+      <button class="more" data-more="${esc(m.id)}" aria-label="More options: ${esc(m.title)}" aria-haspopup="menu" aria-expanded="false">${DOTS}</button>
       <button class="eye ${m.watched ? 'on' : ''}" data-watch="${esc(m.id)}" aria-pressed="${m.watched}" aria-label="${m.watched ? 'Watched' : 'Not watched yet'}">${m.watched ? EYE_CHECK : EYE}</button>
     </article>`;
   }
@@ -120,6 +142,82 @@
     renderList();
     toast(m.watched ? 'Marked as watched' : 'Back on the to-watch list');
   }
+
+  /* ---------- card menu & edit ---------- */
+  function closeMenu() {
+    const open = $('.menu');
+    if (!open) return;
+    const btn = open.parentElement.querySelector('.more');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+    open.remove();
+  }
+  function openMenu(btn, id) {
+    const wasOpen = btn.getAttribute('aria-expanded') === 'true';
+    closeMenu();
+    if (wasOpen) return;
+    const menu = document.createElement('div');
+    menu.className = 'menu';
+    menu.setAttribute('role', 'menu');
+    menu.innerHTML = `<button role="menuitem" data-act="edit">${PEN}<span>Edit</span></button>
+      <button role="menuitem" data-act="delete" class="del">${TRASH}<span>Delete</span></button>`;
+    btn.parentElement.appendChild(menu);
+    btn.setAttribute('aria-expanded', 'true');
+    menu.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const a = e.target.closest('[data-act]');
+      if (!a) return;
+      closeMenu();
+      if (a.dataset.act === 'edit') openEdit(id);
+      else removeMovie(id);
+    });
+    $('button', menu).focus();
+  }
+  document.addEventListener('click', (e) => { if (!e.target.closest('.menu, .more')) closeMenu(); });
+
+  function openEdit(id) {
+    const m = movies.find((x) => x.id === id);
+    if (!m) return;
+    const pic = m.poster ? `<img src="${esc(img(m.poster, 'w185'))}" alt="">` : '<div class="ph"></div>';
+    openSheet(`
+      <div class="backdrop none"></div>
+      <div class="sheet-in">
+        <div class="sheet-head">${pic}<div class="t"><h3 id="sheet-title" dir="auto">${esc(m.title)}</h3><div class="meta">${esc(m.year)}</div></div></div>
+        <label class="field"><span>Who told us to watch it?</span>
+          <input id="e-who" type="text" list="who-list" value="${esc(m.who)}" dir="auto" enterkeyhint="done">
+          <datalist id="who-list">${recommenders().map((w) => `<option value="${esc(w)}">`).join('')}</datalist>
+        </label>
+        <div class="field"><span>Status</span>
+          <div class="row" style="margin-top:0">
+            <button type="button" class="chip ${m.watched ? '' : 'on'}" data-st="0">To watch</button>
+            <button type="button" class="chip ${m.watched ? 'on' : ''}" data-st="1">Watched</button>
+          </div>
+        </div>
+        <div class="field"><span>Wrong movie?</span>
+          <button type="button" class="btn ghost" id="e-replace">Search again and replace</button>
+        </div>
+        <div class="row"><button class="btn" id="e-save">Save</button></div>
+      </div>`);
+    let watched = m.watched;
+    $$('[data-st]').forEach((b) => b.addEventListener('click', () => {
+      watched = b.dataset.st === '1';
+      $$('[data-st]').forEach((x) => x.classList.toggle('on', x === b));
+    }));
+    $('#e-save').addEventListener('click', () => {
+      m.who = $('#e-who').value.trim();
+      m.watched = watched;
+      save(); closeSheet(); renderList(); toast('Saved');
+    });
+    $('#e-who').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#e-save').click(); } });
+    $('#e-replace').addEventListener('click', () => {
+      replacing = { id: m.id, who: $('#e-who').value.trim(), watched };
+      closeSheet();
+      show('add');
+      $('#search-input').value = m.title;
+      $('#search-msg').textContent = '';
+      doSearch(m.title).then(() => { $('#search-msg').textContent = `Pick the right movie to replace “${m.title}”.`; });
+    });
+  }
+  let replacing = null;
 
   /* ---------- search / add ---------- */
   let searchSeq = 0;
@@ -158,6 +256,21 @@
   function openAdd(id) {
     const r = lastResults.get(id);
     if (!r) return;
+    if (replacing && replacing.id !== id && !movies.some((m) => m.id === id)) {
+      const r0 = r, rep = replacing;
+      replacing = null;
+      (async () => {
+        let genres = [], overview = r0.overview || '';
+        try { const d = await details(r0.id); genres = (d.genres || []).map((g) => g.name); overview = d.overview || overview; } catch {}
+        const i = movies.findIndex((x) => x.id === rep.id);
+        const old = i >= 0 ? movies[i] : null;
+        const rec = { id: r0.id, title: r0.title, year: yearOf(r0.release_date), overview, poster: r0.poster_path || '', genres,
+          who: rep.who, watched: rep.watched, added: old ? old.added : Date.now() };
+        if (i >= 0) movies.splice(i, 1, rec); else movies.push(rec);
+        save(); show('list'); toast('Movie replaced');
+      })();
+      return;
+    }
     if (movies.some((m) => m.id === id)) { openDetails(id); return; }
     const pic = r.poster_path ? `<img src="${esc(img(r.poster_path, 'w185'))}" alt="">` : '<div class="ph"></div>';
     openSheet(`
@@ -265,13 +378,8 @@
     $('#d-watch').addEventListener('click', () => { toggleWatched(id); closeSheet(); });
     const rm = $('#d-remove');
     rm.addEventListener('click', () => {
-      if (rm.dataset.armed) {
-        movies = movies.filter((x) => x.id !== id);
-        save(); closeSheet(); renderList(); toast('Removed');
-      } else {
-        rm.dataset.armed = '1';
-        rm.textContent = 'Tap again to remove';
-      }
+      closeSheet();
+      removeMovie(id);
     });
   }
 
@@ -419,7 +527,7 @@
   }
 
   /* ---------- events ---------- */
-  $$('.nav-btn').forEach((b) => b.addEventListener('click', () => show(b.dataset.view)));
+  $$('.nav-btn').forEach((b) => b.addEventListener('click', () => { replacing = null; show(b.dataset.view); }));
   $$('.filters .chip').forEach((b) => b.addEventListener('click', () => {
     filter = b.dataset.filter;
     $$('.filters .chip').forEach((x) => x.classList.toggle('on', x === b));
@@ -428,6 +536,8 @@
   $('#cards').addEventListener('click', (e) => {
     const w = e.target.closest('[data-watch]');
     if (w) { toggleWatched(Number(w.dataset.watch)); return; }
+    const mo = e.target.closest('[data-more]');
+    if (mo) { openMenu(mo, Number(mo.dataset.more)); return; }
     const o = e.target.closest('[data-open]');
     if (o) openDetails(Number(o.dataset.open));
   });

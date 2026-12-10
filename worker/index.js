@@ -16,6 +16,7 @@ async function ensureSchema(db) {
   await db.prepare(
     'CREATE TABLE IF NOT EXISTS movies (id INTEGER PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL)'
   ).run();
+  await db.prepare('CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL)').run();
   schemaReady = true;
 }
 
@@ -35,6 +36,23 @@ function clean(m) {
   };
 }
 
+async function getSetting(db, k) {
+  const row = await db.prepare('SELECT v FROM settings WHERE k = ?1').bind(k).first();
+  return row ? row.v : null;
+}
+async function setSetting(db, k, v) {
+  await db.prepare('INSERT INTO settings (k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = ?2').bind(k, v).run();
+}
+async function tmdbFetch(token, path, params) {
+  const target = new URL(TMDB + path);
+  if (params) params.forEach((v, k) => target.searchParams.set(k, v));
+  const key = token.trim();
+  const headers = { accept: 'application/json' };
+  if (key.includes('.')) headers.Authorization = 'Bearer ' + key;
+  else target.searchParams.set('api_key', key);
+  return fetch(target, { headers, cf: { cacheTtl: 3600, cacheEverything: true } });
+}
+
 async function handleApi(request, env, url) {
   const user = request.headers.get('cf-access-authenticated-user-email');
   if (!user && env.ALLOW_WITHOUT_ACCESS !== 'yes') {
@@ -42,18 +60,34 @@ async function handleApi(request, env, url) {
   }
   const path = url.pathname.replace(/^\/api/, '');
 
+  if (!env.DB) return json({ error: 'Database is not connected' }, 500);
+  await ensureSchema(env.DB);
+  const token = env.TMDB_TOKEN || (await getSetting(env.DB, 'tmdb'));
+
+  // --- settings ---
+  if (path === '/settings' && request.method === 'GET') {
+    return json({ hasToken: !!token, seeded: (await getSetting(env.DB, 'seeded')) === '1', user });
+  }
+  if (path === '/settings/tmdb' && request.method === 'PUT') {
+    const body = await request.json().catch(() => null);
+    const t = body && typeof body.token === 'string' ? body.token.trim() : '';
+    if (!t || t.length > 2000) return json({ error: 'Missing key' }, 400);
+    const check = await tmdbFetch(t, '/configuration');
+    if (!check.ok) return json({ error: 'TMDB rejected the key' }, 400);
+    await setSetting(env.DB, 'tmdb', t);
+    return json({ ok: true });
+  }
+  if (path === '/settings/seeded' && request.method === 'PUT') {
+    await setSetting(env.DB, 'seeded', '1');
+    return json({ ok: true });
+  }
+
   // --- TMDB proxy (read only) ---
   if (path.startsWith('/tmdb/') && request.method === 'GET') {
-    if (!env.TMDB_TOKEN) return json({ error: 'TMDB_TOKEN secret is missing' }, 500);
+    if (!token) return json({ error: 'No TMDB key yet' }, 409);
     const tpath = path.slice('/tmdb'.length);
     if (!/^\/(search\/movie|movie\/\d+|configuration)$/.test(tpath)) return json({ error: 'Not allowed' }, 404);
-    const target = new URL(TMDB + tpath);
-    url.searchParams.forEach((v, k) => target.searchParams.set(k, v));
-    const key = env.TMDB_TOKEN.trim();
-    const headers = { accept: 'application/json' };
-    if (key.includes('.')) headers.Authorization = 'Bearer ' + key;
-    else target.searchParams.set('api_key', key);
-    const res = await fetch(target, { headers, cf: { cacheTtl: 3600, cacheEverything: true } });
+    const res = await tmdbFetch(token, tpath, url.searchParams);
     return new Response(res.body, {
       status: res.status,
       headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'private, max-age=600' },
@@ -61,9 +95,6 @@ async function handleApi(request, env, url) {
   }
 
   // --- shared list ---
-  if (!env.DB) return json({ error: 'Database is not connected' }, 500);
-  await ensureSchema(env.DB);
-
   if (path === '/movies' && request.method === 'GET') {
     const { results } = await env.DB.prepare('SELECT data FROM movies').all();
     return json({ movies: results.map((r) => JSON.parse(r.data)), user });

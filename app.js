@@ -98,6 +98,7 @@
     const qs = new URLSearchParams(params).toString();
     const res = await fetch('/api/tmdb' + path + (qs ? '?' + qs : ''), { credentials: 'same-origin' });
     if (res.status === 401 || res.status === 403 || res.redirected) throw Object.assign(new Error('auth'), { code: 'auth' });
+    if (res.status === 409) throw Object.assign(new Error('nokey'), { code: 'nokey' });
     if (!res.ok) throw new Error('TMDB error ' + res.status);
     return res.json();
   }
@@ -118,6 +119,7 @@
   }
   function errText(e) {
     if (e.code === 'auth') return 'Your sign-in expired. Reload the page.';
+    if (e.code === 'nokey') return 'Add the TMDB key in Set first.';
     return 'Could not reach TMDB. Check your connection and try again.';
   }
 
@@ -431,8 +433,39 @@
   }
 
   /* ---------- settings ---------- */
+  let settings = { hasToken: true, seeded: true };
   function renderSet() {
     $$('.lang').forEach((b) => b.classList.toggle('on', b.dataset.lang === lang));
+    $('#key-panel').hidden = settings.hasToken;
+  }
+  async function saveKey() {
+    const v = $('#key-input').value.trim();
+    const msg = $('#key-msg');
+    if (!v) { msg.textContent = 'Paste the key first.'; return; }
+    $('#key-save').disabled = true;
+    msg.textContent = 'Checking key…';
+    try {
+      const res = await fetch('/api/settings/tmdb', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: v }), credentials: 'same-origin' });
+      if (!res.ok) throw new Error(res.status === 400 ? 'TMDB rejected this key. Check it and try again.' : 'Could not save. Reload and try again.');
+      $('#key-input').value = '';
+      settings.hasToken = true;
+      renderSet();
+      toast('Key saved');
+      maybeSeed();
+    } catch (e) {
+      msg.textContent = e.message;
+    } finally { $('#key-save').disabled = false; }
+  }
+  // First run: fill the empty shared list with the starter list, once.
+  async function maybeSeed() {
+    if (settings.seeded || !settings.hasToken || movies.length) return;
+    settings.seeded = true;
+    show('set');
+    $('#bulk-starter').click();
+    await new Promise((r) => setTimeout(r, 600));
+    await runBulk();
+    await save();
+    fetch('/api/settings/seeded', { method: 'PUT', credentials: 'same-origin' }).catch(() => {});
   }
   /* ---------- bulk add ---------- */
   function parseBulk(text) {
@@ -567,6 +600,7 @@
     toast(lang === 'he-IL' ? 'מידע על סרטים בעברית' : 'Movie info in English');
   }));
   $('#bulk-add').addEventListener('click', runBulk);
+  $('#key-save').addEventListener('click', saveKey);
   $('#bulk-starter').addEventListener('click', async () => {
     try {
       const res = await fetch('starter-list.txt', { cache: 'no-store' });
@@ -580,8 +614,12 @@
 
   /* ---------- start ---------- */
   $('#cards').innerHTML = '<div class="loading">Loading your list…</div>';
-  loadFromServer()
-    .then(() => show('list'))
+  Promise.all([loadFromServer(), api('/settings').then((s) => { settings = s; })])
+    .then(() => {
+      if (!settings.hasToken) show('set');
+      else if (!settings.seeded && !movies.length) maybeSeed();
+      else show('list');
+    })
     .catch((e) => {
       $('#cards').innerHTML = '';
       $('#empty').hidden = false;

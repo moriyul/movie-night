@@ -11,7 +11,7 @@
     {
       "binding": "DB",
       "database_name": "movie-night-db",
-      "database_id": "REPLACE_WITH_DATABASE_ID"
+      "database_id": "c4816b69-8ea3-4d3e-a7b1-be6fde4a0610"
     }
   ]
 }

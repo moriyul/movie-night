@@ -58,6 +58,13 @@
 
   <!-- SET -->
   <section id="view-set" class="view" aria-label="Settings" hidden>
+    <div class="panel" id="key-panel" hidden>
+      <h2>TMDB key</h2>
+      <p class="hint">One time only: paste your TMDB API Read Access Token. It is saved on the server, so nobody needs to paste it again.</p>
+      <input id="key-input" type="password" placeholder="Paste key here" autocomplete="off" spellcheck="false">
+      <div class="row"><button id="key-save" class="btn">Save key</button></div>
+      <p id="key-msg" class="msg"></p>
+    </div>
     <div class="panel">
       <h2>Add many at once</h2>
       <p class="hint">One movie per line. Add the year in brackets for an exact match, e.g. <i>Drive (2011)</i>. Start a line with <i>[x]</i> to mark it as watched.</p>

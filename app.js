@@ -7,11 +7,48 @@
     get(k, fallback) { try { const v = localStorage.getItem(k); return v == null ? fallback : JSON.parse(v); } catch { return fallback; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
   };
-  let movies = store.get(K.list, []);
+  let movies = [];
   let lang = store.get(K.lang, 'en-US');
   let filter = 'all';
-  const save = () => store.set(K.list, movies);
-  const getKey = () => store.get(K.key, '');
+  /* ---------- sync with the shared list on the server ----------
+     `synced` holds what the server has. save() sends only the differences. */
+  let synced = new Map();
+  let syncing = Promise.resolve();
+  let pending = 0;
+  const snap = (m) => JSON.stringify(m);
+  async function api(path, opts = {}) {
+    const res = await fetch('/api' + path, {
+      ...opts,
+      headers: { 'content-type': 'application/json', ...(opts.headers || {}) },
+      credentials: 'same-origin',
+    });
+    if (res.status === 401 || res.status === 403 || res.redirected) throw Object.assign(new Error('auth'), { code: 'auth' });
+    if (!res.ok) throw Object.assign(new Error('server ' + res.status), { status: res.status });
+    return res.json();
+  }
+  function save() {
+    pending++;
+    syncing = syncing.then(async () => {
+      const now = new Map(movies.map((m) => [m.id, m]));
+      try {
+        for (const [id] of synced) {
+          if (!now.has(id)) { await api('/movies/' + id, { method: 'DELETE' }); synced.delete(id); }
+        }
+        for (const [id, m] of now) {
+          const j = snap(m);
+          if (synced.get(id) !== j) { await api('/movies/' + id, { method: 'PUT', body: j }); synced.set(id, j); }
+        }
+      } catch (e) {
+        toast(e.code === 'auth' ? 'Signed out. Reload the page.' : 'Could not save. Check your connection.');
+      } finally { pending--; }
+    });
+    return syncing;
+  }
+  async function loadFromServer() {
+    const data = await api('/movies');
+    movies = data.movies || [];
+    synced = new Map(movies.map((m) => [m.id, snap(m)]));
+  }
 
   /* ---------- helpers ---------- */
   const $ = (s, el = document) => el.querySelector(s);
@@ -58,15 +95,9 @@
 
   /* ---------- TMDB ---------- */
   async function tmdb(path, params = {}) {
-    const key = getKey().trim();
-    if (!key) throw Object.assign(new Error('nokey'), { code: 'nokey' });
-    const url = new URL('https://api.themoviedb.org/3' + path);
-    Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
-    const headers = { accept: 'application/json' };
-    if (key.includes('.')) headers.Authorization = 'Bearer ' + key; // v4 read access token
-    else url.searchParams.set('api_key', key);                       // v3 api key
-    const res = await fetch(url, { headers });
-    if (res.status === 401) throw Object.assign(new Error('badkey'), { code: 'badkey' });
+    const qs = new URLSearchParams(params).toString();
+    const res = await fetch('/api/tmdb' + path + (qs ? '?' + qs : ''), { credentials: 'same-origin' });
+    if (res.status === 401 || res.status === 403 || res.redirected) throw Object.assign(new Error('auth'), { code: 'auth' });
     if (!res.ok) throw new Error('TMDB error ' + res.status);
     return res.json();
   }
@@ -86,8 +117,7 @@
     return d;
   }
   function errText(e) {
-    if (e.code === 'nokey') return 'Add your TMDB key in Set first.';
-    if (e.code === 'badkey') return 'TMDB rejected the key. Check it in Set.';
+    if (e.code === 'auth') return 'Your sign-in expired. Reload the page.';
     return 'Could not reach TMDB. Check your connection and try again.';
   }
 
@@ -402,24 +432,7 @@
 
   /* ---------- settings ---------- */
   function renderSet() {
-    const k = getKey();
-    $('#key-input').value = k;
-    $('#key-msg').textContent = k ? 'A key is saved on this device.' : 'No key yet. Movies can’t be searched until you add one.';
     $$('.lang').forEach((b) => b.classList.toggle('on', b.dataset.lang === lang));
-  }
-  async function saveKey() {
-    const v = $('#key-input').value.trim();
-    store.set(K.key, v);
-    detailCache.clear();
-    if (!v) { $('#key-msg').textContent = 'Key removed.'; return; }
-    $('#key-msg').textContent = 'Checking key…';
-    try {
-      await tmdb('/configuration');
-      $('#key-msg').textContent = 'Key works. You’re all set.';
-      toast('Key saved');
-    } catch (e) {
-      $('#key-msg').textContent = errText(e);
-    }
   }
   /* ---------- bulk add ---------- */
   function parseBulk(text) {
@@ -444,7 +457,6 @@
     const msg = $('#bulk-msg');
     const report = $('#bulk-report');
     if (!items.length) { msg.textContent = 'Paste at least one movie name.'; return; }
-    if (!getKey()) { msg.textContent = errText({ code: 'nokey' }); return; }
     bulkRunning = true;
     $('#bulk-add').disabled = true;
     report.innerHTML = '';
@@ -547,12 +559,6 @@
   $('#results').addEventListener('click', (e) => { const p = e.target.closest('[data-pick]'); if (p) openAdd(Number(p.dataset.pick)); });
   $('#sheet-wrap').addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeSheet(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#sheet-wrap').hidden) closeSheet(); });
-  $('#key-save').addEventListener('click', saveKey);
-  $('#key-show').addEventListener('click', (e) => {
-    const i = $('#key-input');
-    i.type = i.type === 'password' ? 'text' : 'password';
-    e.currentTarget.textContent = i.type === 'password' ? 'Show' : 'Hide';
-  });
   $$('.lang').forEach((b) => b.addEventListener('click', () => {
     lang = b.dataset.lang;
     store.set(K.lang, lang);
@@ -573,7 +579,19 @@
   $('#import').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) importList(f); e.target.value = ''; });
 
   /* ---------- start ---------- */
-  show(getKey() ? 'list' : 'set');
+  $('#cards').innerHTML = '<div class="loading">Loading your list…</div>';
+  loadFromServer()
+    .then(() => show('list'))
+    .catch((e) => {
+      $('#cards').innerHTML = '';
+      $('#empty').hidden = false;
+      $('#empty').innerHTML = `<p class="empty-title">Can’t load the list</p><p>${esc(e.code === 'auth' ? 'Your sign-in expired. Reload the page.' : 'Check your connection and reload the page.')}</p>`;
+    });
+  // Pick up changes the other person made when the app comes back to the screen.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || pending) return;
+    loadFromServer().then(() => { if (!$('#view-list').hidden) renderList(); }).catch(() => {});
+  });
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }

@@ -59,25 +59,6 @@
   <!-- SET -->
   <section id="view-set" class="view" aria-label="Settings" hidden>
     <div class="panel">
-      <h2>TMDB key</h2>
-      <p class="hint">Paste your TMDB API Read Access Token (or API Key). It is saved only on this device.</p>
-      <input id="key-input" type="password" placeholder="Paste key here" autocomplete="off" spellcheck="false">
-      <div class="row">
-        <button id="key-save" class="btn">Save key</button>
-        <button id="key-show" class="btn ghost" type="button">Show</button>
-      </div>
-      <p id="key-msg" class="msg"></p>
-    </div>
-
-    <div class="panel">
-      <h2>Movie info language</h2>
-      <div class="row">
-        <button class="chip lang" data-lang="en-US">English</button>
-        <button class="chip lang" data-lang="he-IL">עברית</button>
-      </div>
-    </div>
-
-    <div class="panel">
       <h2>Add many at once</h2>
       <p class="hint">One movie per line. Add the year in brackets for an exact match, e.g. <i>Drive (2011)</i>. Start a line with <i>[x]</i> to mark it as watched.</p>
       <textarea id="bulk-input" rows="6" placeholder="The Departed (2006)&#10;[x] Drive (2011)" spellcheck="false" dir="auto"></textarea>
@@ -91,7 +72,7 @@
 
     <div class="panel">
       <h2>Backup</h2>
-      <p class="hint">Your list lives in this browser. Export a backup file now and then, or to move the list to another phone.</p>
+      <p class="hint">Your list is saved online and shared. You can still export a backup file, or import one.</p>
       <div class="row">
         <button id="export" class="btn ghost">Export list</button>
         <label class="btn ghost file">Import list<input id="import" type="file" accept="application/json,.json" hidden></label>
@@ -99,7 +80,7 @@
       <p id="backup-msg" class="msg"></p>
     </div>
 
-    <p class="fine">Private personal app. Movie data and images from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+    <p class="fine">Private app: only invited emails can open it. Movie data and images from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
   </section>
 </main>
 

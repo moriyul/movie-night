@@ -22,7 +22,7 @@
       headers: { 'content-type': 'application/json', ...(opts.headers || {}) },
       credentials: 'same-origin',
     });
-    if (res.status === 401 || res.status === 403 || res.redirected) throw Object.assign(new Error('auth'), { code: 'auth' });
+    if (res.status === 401) { showGate(true); throw Object.assign(new Error('auth'), { code: 'auth' }); }
     if (!res.ok) throw Object.assign(new Error('server ' + res.status), { status: res.status });
     return res.json();
   }
@@ -39,7 +39,7 @@
           if (synced.get(id) !== j) { await api('/movies/' + id, { method: 'PUT', body: j }); synced.set(id, j); }
         }
       } catch (e) {
-        toast(e.code === 'auth' ? 'Signed out. Reload the page.' : 'Could not save. Check your connection.');
+        toast(e.code === 'auth' ? 'Please sign in again.' : 'Could not save. Check your connection.');
       } finally { pending--; }
     });
     return syncing;
@@ -97,7 +97,7 @@
   async function tmdb(path, params = {}) {
     const qs = new URLSearchParams(params).toString();
     const res = await fetch('/api/tmdb' + path + (qs ? '?' + qs : ''), { credentials: 'same-origin' });
-    if (res.status === 401 || res.status === 403 || res.redirected) throw Object.assign(new Error('auth'), { code: 'auth' });
+    if (res.status === 401) { showGate(true); throw Object.assign(new Error('auth'), { code: 'auth' }); }
     if (res.status === 409) throw Object.assign(new Error('nokey'), { code: 'nokey' });
     if (!res.ok) throw new Error('TMDB error ' + res.status);
     return res.json();
@@ -118,7 +118,7 @@
     return d;
   }
   function errText(e) {
-    if (e.code === 'auth') return 'Your sign-in expired. Reload the page.';
+    if (e.code === 'auth') return 'Please sign in again.';
     if (e.code === 'nokey') return 'Add the TMDB key in Set first.';
     return 'Could not reach TMDB. Check your connection and try again.';
   }
@@ -612,7 +612,57 @@
   $('#export').addEventListener('click', exportList);
   $('#import').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) importList(f); e.target.value = ''; });
 
+  /* ---------- password gate ---------- */
+  let gateMode = 'login';
+  let started = false;
+  function showGate(login, setup) {
+    gateMode = setup ? 'setup' : 'login';
+    $('#gate').hidden = false;
+    $('#gate-pw').value = ''; $('#gate-pw2').value = '';
+    $('#gate-pw2').hidden = !setup;
+    $('#gate-pw2').required = !!setup;
+    $('#gate-pw').autocomplete = setup ? 'new-password' : 'current-password';
+    $('#gate-hint').textContent = setup
+      ? 'First time here: choose a password. You’ll share it with whoever should see the list.'
+      : 'Enter the password to see the list.';
+    $('#gate-btn').textContent = setup ? 'Create password' : 'Enter';
+    $('#gate-msg').textContent = '';
+    setTimeout(() => $('#gate-pw').focus(), 50);
+  }
+  $('#gate-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pw = $('#gate-pw').value;
+    const msg = $('#gate-msg');
+    if (gateMode === 'setup' && pw !== $('#gate-pw2').value) { msg.textContent = 'The two passwords don’t match.'; return; }
+    $('#gate-btn').disabled = true;
+    msg.textContent = '';
+    try {
+      const res = await fetch('/api/auth/' + (gateMode === 'setup' ? 'setup' : 'login'), {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: pw }), credentials: 'same-origin',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { msg.textContent = data.error || 'Something went wrong. Try again.'; return; }
+      $('#gate').hidden = true;
+      if (!started) startApp(); else loadFromServer().then(() => show('list')).catch(() => {});
+    } catch { msg.textContent = 'No connection. Try again.'; }
+    finally { $('#gate-btn').disabled = false; }
+  });
+  $('#pw-change').addEventListener('click', async () => {
+    const pw = $('#pw-new').value;
+    const msg = $('#pw-msg');
+    if (pw.length < 6) { msg.textContent = 'Use at least 6 characters.'; return; }
+    const res = await fetch('/api/auth/change', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: pw }), credentials: 'same-origin' }).catch(() => null);
+    msg.textContent = res && res.ok ? 'Password changed. Other phones will need the new one.' : 'Could not change it. Try again.';
+    if (res && res.ok) $('#pw-new').value = '';
+  });
+  $('#logout').addEventListener('click', async () => {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+    showGate(true);
+  });
+
   /* ---------- start ---------- */
+  function startApp() {
+  started = true;
   $('#cards').innerHTML = '<div class="loading">Loading your list…</div>';
   Promise.all([loadFromServer(), api('/settings').then((s) => { settings = s; })])
     .then(() => {
@@ -623,11 +673,16 @@
     .catch((e) => {
       $('#cards').innerHTML = '';
       $('#empty').hidden = false;
-      $('#empty').innerHTML = `<p class="empty-title">Can’t load the list</p><p>${esc(e.code === 'auth' ? 'Your sign-in expired. Reload the page.' : 'Check your connection and reload the page.')}</p>`;
+      $('#empty').innerHTML = `<p class="empty-title">Can’t load the list</p><p>${esc(e.code === 'auth' ? 'Please sign in again.' : 'Check your connection and reload the page.')}</p>`;
     });
+  }
+  fetch('/api/auth', { credentials: 'same-origin' })
+    .then((r) => r.json())
+    .then((a) => { if (!a.hasPassword) showGate(false, true); else if (!a.signedIn) showGate(true); else startApp(); })
+    .catch(() => { $('#empty').hidden = false; $('#empty').innerHTML = '<p class="empty-title">No connection</p><p>Check your connection and reload the page.</p>'; });
   // Pick up changes the other person made when the app comes back to the screen.
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible' || pending) return;
+    if (document.visibilityState !== 'visible' || pending || !started || !$('#gate').hidden) return;
     loadFromServer().then(() => { if (!$('#view-list').hidden) renderList(); }).catch(() => {});
   });
   if ('serviceWorker' in navigator && location.protocol === 'https:') {

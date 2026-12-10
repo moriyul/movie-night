@@ -1,6 +1,6 @@
 // Movie Night API: shared list in D1 + TMDB proxy (key kept as a secret).
-// Cloudflare Access sits in front of the whole site; the API also refuses
-// requests that did not pass through Access.
+// The API is locked with one shared password (hash kept in D1). A signed,
+// HttpOnly cookie keeps each device signed in.
 
 const TMDB = 'https://api.themoviedb.org/3';
 
@@ -53,15 +53,100 @@ async function tmdbFetch(token, path, params) {
   return fetch(target, { headers, cf: { cacheTtl: 3600, cacheEverything: true } });
 }
 
-async function handleApi(request, env, url) {
-  const user = request.headers.get('cf-access-authenticated-user-email');
-  if (!user && env.ALLOW_WITHOUT_ACCESS !== 'yes') {
-    return json({ error: 'Sign-in required' }, 401);
-  }
-  const path = url.pathname.replace(/^\/api/, '');
+/* ---------- password + session ---------- */
+const enc = new TextEncoder();
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const randomB64 = (n) => b64(crypto.getRandomValues(new Uint8Array(n)));
+async function hashPassword(pw, salt) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations: 100000 }, key, 256);
+  return b64(bits);
+}
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+async function hmac(secret, msg) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return b64(await crypto.subtle.sign('HMAC', key, enc.encode(msg)));
+}
+const COOKIE = 'mn_session';
+const YEAR = 60 * 60 * 24 * 365;
+async function makeSession(db) {
+  let secret = await getSetting(db, 'session_key');
+  if (!secret) { secret = randomB64(32); await setSetting(db, 'session_key', secret); }
+  const issued = String(Date.now());
+  const sig = await hmac(secret, issued);
+  return `${COOKIE}=${issued}.${sig}; Path=/; Max-Age=${YEAR}; HttpOnly; Secure; SameSite=Lax`;
+}
+async function isSignedIn(request, db) {
+  const m = (request.headers.get('cookie') || '').match(new RegExp(COOKIE + '=([^;]+)'));
+  if (!m) return false;
+  const [issued, sig] = m[1].split('.');
+  const secret = await getSetting(db, 'session_key');
+  if (!secret || !issued || !sig) return false;
+  return safeEqual(await hmac(secret, issued), sig);
+}
+const withCookie = (res, cookie) => { res.headers.append('set-cookie', cookie); return res; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+async function handleAuth(request, env, path) {
+  const db = env.DB;
+  const stored = await getSetting(db, 'pw_hash');
+  if (path === '/auth' && request.method === 'GET') {
+    return json({ hasPassword: !!stored, signedIn: !!stored && (await isSignedIn(request, db)) });
+  }
+  const body = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
+  const pw = typeof body.password === 'string' ? body.password : '';
+
+  if (path === '/auth/setup' && request.method === 'POST') {
+    if (stored) return json({ error: 'A password already exists' }, 409);
+    if (pw.length < 6 || pw.length > 200) return json({ error: 'Use at least 6 characters' }, 400);
+    const salt = randomB64(16);
+    await setSetting(db, 'pw_salt', salt);
+    await setSetting(db, 'pw_hash', await hashPassword(pw, salt));
+    return withCookie(json({ ok: true }), await makeSession(db));
+  }
+  if (path === '/auth/login' && request.method === 'POST') {
+    if (!stored) return json({ error: 'No password yet' }, 409);
+    // simple brute-force brake: after 10 wrong tries, wait 15 minutes
+    const fails = JSON.parse((await getSetting(db, 'pw_fails')) || '{"n":0,"t":0}');
+    if (fails.n >= 10 && Date.now() - fails.t < 15 * 60 * 1000) return json({ error: 'Too many tries. Wait 15 minutes.' }, 429);
+    const ok = safeEqual(await hashPassword(pw, await getSetting(db, 'pw_salt')), stored);
+    if (!ok) {
+      const n = Date.now() - fails.t > 15 * 60 * 1000 ? 1 : fails.n + 1;
+      await setSetting(db, 'pw_fails', JSON.stringify({ n, t: Date.now() }));
+      await sleep(800);
+      return json({ error: 'Wrong password' }, 401);
+    }
+    await setSetting(db, 'pw_fails', '{"n":0,"t":0}');
+    return withCookie(json({ ok: true }), await makeSession(db));
+  }
+  if (path === '/auth/change' && request.method === 'POST') {
+    if (!(await isSignedIn(request, db))) return json({ error: 'Sign-in required' }, 401);
+    if (pw.length < 6 || pw.length > 200) return json({ error: 'Use at least 6 characters' }, 400);
+    const salt = randomB64(16);
+    await setSetting(db, 'pw_salt', salt);
+    await setSetting(db, 'pw_hash', await hashPassword(pw, salt));
+    await setSetting(db, 'session_key', randomB64(32)); // signs out every other device
+    return withCookie(json({ ok: true }), await makeSession(db));
+  }
+  if (path === '/auth/logout' && request.method === 'POST') {
+    return withCookie(json({ ok: true }), `${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`);
+  }
+  return json({ error: 'Not found' }, 404);
+}
+
+async function handleApi(request, env, url) {
+  const path = url.pathname.replace(/^\/api/, '');
   if (!env.DB) return json({ error: 'Database is not connected' }, 500);
   await ensureSchema(env.DB);
+
+  if (path === '/auth' || path.startsWith('/auth/')) return handleAuth(request, env, path);
+  if (!(await isSignedIn(request, env.DB))) return json({ error: 'Sign-in required' }, 401);
+  const user = 'member';
   const token = env.TMDB_TOKEN || (await getSetting(env.DB, 'tmdb'));
 
   // --- settings ---

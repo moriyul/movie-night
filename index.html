@@ -66,6 +66,14 @@
       <p id="key-msg" class="msg"></p>
     </div>
     <div class="panel">
+      <h2>Movie info language</h2>
+      <div class="row">
+        <button class="chip lang" data-lang="en-US">English</button>
+        <button class="chip lang" data-lang="he-IL">עברית</button>
+      </div>
+    </div>
+
+    <div class="panel">
       <h2>Add many at once</h2>
       <p class="hint">One movie per line. Add the year in brackets for an exact match, e.g. <i>Drive (2011)</i>. Start a line with <i>[x]</i> to mark it as watched.</p>
       <textarea id="bulk-input" rows="6" placeholder="The Departed (2006)&#10;[x] Drive (2011)" spellcheck="false" dir="auto"></textarea>
@@ -78,6 +86,17 @@
     </div>
 
     <div class="panel">
+      <h2>Password</h2>
+      <p class="hint">Changing it signs out every other phone. Share the new one with whoever should have access.</p>
+      <input id="pw-new" type="password" placeholder="New password (6+ characters)" autocomplete="new-password">
+      <div class="row">
+        <button id="pw-change" class="btn ghost">Change password</button>
+        <button id="logout" class="btn ghost" type="button">Sign out</button>
+      </div>
+      <p id="pw-msg" class="msg"></p>
+    </div>
+
+    <div class="panel">
       <h2>Backup</h2>
       <p class="hint">Your list is saved online and shared. You can still export a backup file, or import one.</p>
       <div class="row">
@@ -87,7 +106,7 @@
       <p id="backup-msg" class="msg"></p>
     </div>
 
-    <p class="fine">Private app: only invited emails can open it. Movie data and images from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+    <p class="fine">Private app, locked with a password. Movie data and images from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
   </section>
 </main>
 
@@ -115,6 +134,19 @@
     </button>
     <div id="sheet-body"></div>
   </div>
+</div>
+
+<div id="gate" class="gate" hidden>
+  <form id="gate-form" class="gate-box" autocomplete="on">
+    <svg class="gate-n" viewBox="0 0 40 46" aria-hidden="true"><path d="M6 40 C9 28 12 16 16 5 M16 5 C16 16 22 28 25 40 M25 40 C27 28 30 16 34 5 M3 34 C12 24 22 14 32 4 M9 42 C18 31 28 20 37 9" fill="none" stroke="var(--accent)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <h2 id="gate-title">Movie Night</h2>
+    <p id="gate-hint" class="hint"></p>
+    <input type="text" name="username" value="movie-night" autocomplete="username" hidden>
+    <input id="gate-pw" type="password" placeholder="Password" required minlength="6">
+    <input id="gate-pw2" type="password" placeholder="Repeat password" minlength="6" hidden>
+    <button id="gate-btn" class="btn" type="submit">Enter</button>
+    <p id="gate-msg" class="msg"></p>
+  </form>
 </div>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
